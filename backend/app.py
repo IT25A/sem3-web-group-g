@@ -1,14 +1,17 @@
 import os
+import sqlite3
 from functools import wraps
+from urllib.parse import urlencode
 
 from flask import Flask, g, jsonify, request
 from flask_cors import CORS
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from db import get_db, init_db
+from db import close_db, get_db, init_db
 
 app = Flask(__name__)
+app.teardown_appcontext(close_db)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 CORS(app, origins=["http://localhost:5173"])
 serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"])
@@ -22,14 +25,18 @@ def error(message, status):
 
 
 def login_required(f):
-    """Decorator: require a valid Bearer token and store the user id in g.user_id."""
+    """Decorator: require a valid Bearer token of an existing user; stores the id in g.user_id."""
     @wraps(f)
     def wrapper(*args, **kwargs):
         auth = request.headers.get("Authorization", "")
+        if not auth.startswith("Bearer "):
+            return error("Missing or invalid token", 401)
         try:
-            g.user_id = serializer.loads(auth.removeprefix("Bearer "), max_age=TOKEN_MAX_AGE)
+            g.user_id = serializer.loads(auth[len("Bearer "):], max_age=TOKEN_MAX_AGE)
         except BadSignature:
             return error("Missing or invalid token", 401)
+        if not get_db().execute("SELECT 1 FROM users WHERE id = ?", (g.user_id,)).fetchone():
+            return error("user not found", 401)
         return f(*args, **kwargs)
     return wrapper
 
@@ -48,9 +55,9 @@ def register():
         with db:
             cur = db.execute("INSERT INTO users (username, password_hash) VALUES (?, ?)",
                              (username, generate_password_hash(password)))
-    except Exception:  # sqlite3.IntegrityError: username already taken
+    except sqlite3.IntegrityError:  # username already taken
         return error("username already exists", 409)
-    return jsonify({"id": cur.lastrowid, "username": username}), 201
+    return jsonify({"id": cur.lastrowid, "username": username, "_links": {"login": "/api/auth/login"}}), 201
 
 
 @app.post("/api/auth/login")
@@ -61,7 +68,8 @@ def login():
     if not user or not check_password_hash(user["password_hash"], d.get("password") or ""):
         return error("invalid username or password", 401)
     return jsonify({"token": serializer.dumps(user["id"]),
-                    "user": {"id": user["id"], "username": user["username"], "cash": user["cash"]}})
+                    "user": {"id": user["id"], "username": user["username"], "cash": user["cash"]},
+                    "_links": {"stocks": "/api/stocks", "portfolio": "/api/portfolio"}})
 
 
 @app.get("/api/stocks")
@@ -88,14 +96,23 @@ def list_stocks():
     total = db.execute(f"SELECT COUNT(*) FROM stocks WHERE {w}", params).fetchone()[0]
     rows = db.execute(f"SELECT * FROM stocks WHERE {w} ORDER BY {sort} {order} LIMIT ? OFFSET ?",
                       params + [limit, (page - 1) * limit]).fetchall()
-    return jsonify({"items": [dict(r) for r in rows], "page": page, "limit": limit, "total": total})
+    items = [{**r, "_links": {"self": f"/api/stocks/{r['id']}"}} for r in map(dict, rows)]
+    def url(p):  # same filters/sorting, other page
+        return "/api/stocks?" + urlencode({**a.to_dict(), "page": p, "limit": limit})
+    links = {"self": url(page)}
+    if page * limit < total:
+        links["next"] = url(page + 1)
+    return jsonify({"items": items, "page": page, "limit": limit, "total": total, "_links": links})
 
 
 @app.get("/api/stocks/<int:stock_id>")
 def get_stock(stock_id):
     """Return the details of one stock or 404."""
     row = get_db().execute("SELECT * FROM stocks WHERE id = ?", (stock_id,)).fetchone()
-    return jsonify(dict(row)) if row else error("stock not found", 404)
+    if not row:
+        return error("stock not found", 404)
+    return jsonify({**dict(row), "_links": {"self": f"/api/stocks/{stock_id}", "stocks": "/api/stocks",
+                                      "trade": "/api/portfolio/trades"}})
 
 
 @app.get("/api/portfolio")
@@ -104,8 +121,6 @@ def portfolio():
     """Return cash, holdings (with current value), depot total and transactions."""
     db = get_db()
     cash = db.execute("SELECT cash FROM users WHERE id = ?", (g.user_id,)).fetchone()
-    if not cash:
-        return error("user not found", 401)
     holdings = [dict(r) for r in db.execute(
         """SELECT h.stock_id, s.symbol, s.company, h.shares, h.avg_price, s.price,
                   h.shares * s.price AS value
@@ -114,9 +129,12 @@ def portfolio():
         """SELECT t.id, t.stock_id, s.symbol, t.side, t.shares, t.price, t.note, t.created_at
            FROM transactions t JOIN stocks s ON s.id = t.stock_id
            WHERE t.user_id = ? ORDER BY t.id DESC""", (g.user_id,))]
+    for t in trades:
+        t["_links"] = {"self": f"/api/portfolio/trades/{t['id']}"}  # PATCH note / DELETE
     value = sum(h["value"] for h in holdings)
     return jsonify({"cash": cash["cash"], "total_holdings_value": value,
-                    "total_depot": cash["cash"] + value, "holdings": holdings, "transactions": trades})
+                    "total_depot": cash["cash"] + value, "holdings": holdings, "transactions": trades,
+                    "_links": {"self": "/api/portfolio", "trade": "/api/portfolio/trades"}})
 
 
 @app.post("/api/portfolio/trades")
@@ -154,7 +172,8 @@ def create_trade():
             db.execute("UPDATE users SET cash = cash + ? WHERE id = ?", (cost, g.user_id))
         cur = db.execute("INSERT INTO transactions (user_id, stock_id, side, shares, price, note) VALUES (?,?,?,?,?,?)",
                          (g.user_id, stock["id"], side, shares, stock["price"], d.get("note")))
-    return jsonify({"id": cur.lastrowid, "side": side, "shares": shares, "price": stock["price"]}), 201
+    return jsonify({"id": cur.lastrowid, "side": side, "shares": shares, "price": stock["price"],
+                    "_links": {"self": f"/api/portfolio/trades/{cur.lastrowid}", "portfolio": "/api/portfolio"}}), 201
 
 
 @app.patch("/api/portfolio/trades/<int:trade_id>")

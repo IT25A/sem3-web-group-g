@@ -1,6 +1,8 @@
 import os
 import sqlite3
 
+from flask import g
+
 DB_PATH = os.environ.get("CASHPOOR_DB", os.path.join(os.path.dirname(__file__), "cashpoor_api.db"))
 SCHEMA = os.path.join(os.path.dirname(__file__), "schema.sql")
 
@@ -34,7 +36,7 @@ STOCKS = [
 ]
 
 
-def get_db():
+def connect():
     """Open a SQLite connection with dict-like rows and foreign keys enabled."""
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -42,9 +44,23 @@ def get_db():
     return conn
 
 
+def get_db():
+    """Return the connection of the current request (opened on first use, reused afterwards)."""
+    if "db" not in g:
+        g.db = connect()
+    return g.db
+
+
+def close_db(exc=None):
+    """Close the request's connection; registered as Flask teardown handler."""
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
 def init_db():
     """Create tables and seed the stocks if the database is new or empty."""
-    conn = get_db()
+    conn = connect()
     with conn:  # one transaction: commit on success, rollback on error
         with open(SCHEMA) as f:
             conn.executescript(f.read())
