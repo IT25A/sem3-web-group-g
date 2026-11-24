@@ -1,0 +1,35 @@
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    cash REAL NOT NULL DEFAULT 10000.0
+);
+
+CREATE TABLE IF NOT EXISTS stocks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL UNIQUE,
+    company TEXT NOT NULL,
+    sector TEXT NOT NULL,
+    price REAL NOT NULL,
+    description TEXT
+);
+
+CREATE TABLE IF NOT EXISTS holdings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    stock_id INTEGER NOT NULL REFERENCES stocks(id),
+    shares INTEGER NOT NULL,
+    avg_price REAL NOT NULL,
+    UNIQUE (user_id, stock_id)
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    stock_id INTEGER NOT NULL REFERENCES stocks(id),
+    side TEXT NOT NULL CHECK (side IN ('BUY', 'SELL')),
+    shares INTEGER NOT NULL,
+    price REAL NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
