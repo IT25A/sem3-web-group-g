@@ -187,28 +187,6 @@ def awards():
     return render_template("awards.html", best_rank=best_rank)
 
 
-@app.route("/badges")
-@login_required
-def badges():
-    """Show all earned badges"""
-
-    user = db.execute(
-        """
-        SELECT best_rank
-        FROM users
-        WHERE id = ?
-    """,
-        session["user_id"],
-    )
-
-    if not user:
-        return apology("Specific user not found!", 404)
-
-    best_rank = user[0]["best_rank"]
-
-    return render_template("badges.html", best_rank=best_rank)
-
-
 @app.route("/leaderboard")
 @login_required
 def leaderboard():
