@@ -3,10 +3,11 @@ import sqlite3
 from functools import wraps
 from urllib.parse import urlencode
 
-from flask import Flask, g, jsonify, request
+from flask import Flask, g, jsonify, request, send_from_directory
 from flask_cors import CORS
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import safe_join
 
 from db import close_db, get_db, init_db
 
@@ -16,6 +17,7 @@ app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 CORS(app, origins=["http://localhost:5173"])
 serializer = URLSafeTimedSerializer(app.config["SECRET_KEY"])
 TOKEN_MAX_AGE = 24 * 3600  # seconds
+DIST_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "frontend", "dist"))
 init_db()
 
 
@@ -45,9 +47,10 @@ def login_required(f):
 def register():
     """Create a new user from username, password and confirmation."""
     d = request.get_json(silent=True) or {}
-    username, password = str(d.get("username", "")).strip(), d.get("password", "")
-    if not username or not password:
+    username, password = d.get("username"), d.get("password")
+    if not isinstance(username, str) or not isinstance(password, str) or not username.strip() or not password:
         return error("username and password are required", 400)
+    username = username.strip()
     if password != d.get("confirmation"):
         return error("password and confirmation do not match", 400)
     db = get_db()
@@ -64,8 +67,9 @@ def register():
 def login():
     """Check credentials and return a token plus the user data."""
     d = request.get_json(silent=True) or {}
-    user = get_db().execute("SELECT * FROM users WHERE username = ?", (d.get("username"),)).fetchone()
-    if not user or not check_password_hash(user["password_hash"], d.get("password") or ""):
+    username, password = d.get("username"), d.get("password")
+    user = get_db().execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone() if isinstance(username, str) else None
+    if not user or not isinstance(password, str) or not check_password_hash(user["password_hash"], password):
         return error("invalid username or password", 401)
     return jsonify({"token": serializer.dumps(user["id"]),
                     "user": {"id": user["id"], "username": user["username"], "cash": user["cash"]},
@@ -170,8 +174,11 @@ def create_trade():
             else:
                 db.execute("UPDATE holdings SET shares = shares - ? WHERE id = ?", (shares, h["id"]))
             db.execute("UPDATE users SET cash = cash + ? WHERE id = ?", (cost, g.user_id))
+        note = d.get("note")
+        if note is not None and not isinstance(note, str):
+            return error("note must be a string", 400)
         cur = db.execute("INSERT INTO transactions (user_id, stock_id, side, shares, price, note) VALUES (?,?,?,?,?,?)",
-                         (g.user_id, stock["id"], side, shares, stock["price"], d.get("note")))
+                         (g.user_id, stock["id"], side, shares, stock["price"], note))
     return jsonify({"id": cur.lastrowid, "side": side, "shares": shares, "price": stock["price"],
                     "_links": {"self": f"/api/portfolio/trades/{cur.lastrowid}", "portfolio": "/api/portfolio"}}), 201
 
@@ -181,6 +188,8 @@ def create_trade():
 def update_trade(trade_id):
     """Update the note of one of the user's own transactions."""
     note = (request.get_json(silent=True) or {}).get("note")
+    if note is not None and not isinstance(note, str):
+        return error("note must be a string", 400)
     db = get_db()
     with db:
         cur = db.execute("UPDATE transactions SET note = ? WHERE id = ? AND user_id = ?",
@@ -220,6 +229,20 @@ def delete_trade(trade_id):
             db.execute("UPDATE users SET cash = cash - ? WHERE id = ?", (amount, g.user_id))
         db.execute("DELETE FROM transactions WHERE id = ?", (trade_id,))
     return jsonify({"deleted": trade_id})
+
+
+@app.get("/", defaults={"path": ""})
+@app.get("/<path:path>")
+def spa(path):
+    """Serve the built React SPA from frontend/dist (fallback to index.html)."""
+    if path.startswith("api/"):
+        return error("not found", 404)
+    full = safe_join(DIST_DIR, path) if path else None
+    if full and os.path.isfile(full):
+        return send_from_directory(DIST_DIR, path)
+    if os.path.isfile(os.path.join(DIST_DIR, "index.html")):
+        return send_from_directory(DIST_DIR, "index.html")
+    return error("frontend not built (run: cd frontend && npm run build)", 404)
 
 
 if __name__ == "__main__":
