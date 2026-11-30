@@ -16,8 +16,10 @@
     "react-router-dom": "^7.5.0"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
     "@vitejs/plugin-react": "^4.3.4",
     "@vitest/coverage-v8": "^3.1.1",
+    "jsdom": "^31.0.1",
     "vite": "^6.2.0",
     "vitest": "^3.1.1"
   }

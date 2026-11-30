@@ -8,10 +8,12 @@ export default defineConfig({
     proxy: { "/api": "http://localhost:5000" },
   },
   test: {
-    environment: "node",
+    environment: "jsdom",
     coverage: {
       provider: "v8",
-      include: ["src/api.js", "src/watchlist.js"],
+      all: true,
+      include: ["src/**/*.{js,jsx}"],
+      exclude: ["src/**/*.test.{js,jsx}", "src/main.jsx"],
       reporter: ["text", "text-summary"],
     },
   },
