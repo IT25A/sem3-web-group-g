@@ -1,0 +1,61 @@
+/* Minimal SPA additions on top of cashpoor.css */
+.spa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.spa-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+  margin-bottom: 1rem;
+}
+
+.spa-filters .form-control,
+.spa-filters .form-select {
+  width: auto;
+  min-width: 120px;
+}
+
+.spa-pager,
+.spa-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+  align-items: center;
+  margin-top: 1rem;
+}
+
+.spa-form {
+  max-width: 420px;
+  margin: 0 auto;
+  text-align: left;
+}
+
+.spa-card {
+  padding: 1.25rem;
+  border: 1px solid var(--cp-border);
+  border-radius: 0.5rem;
+  background-color: var(--cp-surface);
+  box-shadow: var(--cp-shadow);
+}
+
+.spa-inline {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.spa-badge {
+  display: inline-block;
+  padding: 0.15rem 0.5rem;
+  border-radius: 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  border: 1px solid var(--cp-border);
+}
